@@ -221,6 +221,12 @@ private slots:
         QCOMPARE(peer.writeDatagram(QByteArray("ab\r\n"), QHostAddress::LocalHost, socket->localPort()), qint64(4));
         QTRY_COMPARE(count(widget.data(), "labReceivedBytes"), quint64(7));
         QCOMPARE(widget->findChild<QTextEdit *>("txtMain")->toPlainText(), previousLog);
+        if (server) {
+            QCOMPARE(count(widget.data(), "labReceivedDatagrams"), quint64(2));
+            QCOMPARE(peer.writeDatagram(QByteArray(), QHostAddress::LocalHost, socket->localPort()), qint64(0));
+            QTRY_COMPARE(count(widget.data(), "labReceivedDatagrams"), quint64(3));
+            QCOMPARE(count(widget.data(), "labReceivedBytes"), quint64(7));
+        }
 
         widget->findChild<QCheckBox *>("ckHexReceive")->setChecked(false);
         widget->findChild<QCheckBox *>("ckAscii")->setChecked(true);
@@ -229,9 +235,36 @@ private slots:
         QCOMPARE(count(widget.data(), "labSentBytes"), quint64(3));
         widget->findChild<QPushButton *>("btnResetCounts")->click();
         QCOMPARE(count(widget.data(), "labReceivedBytes"), quint64(0));
+        if (server) {
+            QCOMPARE(count(widget.data(), "labReceivedDatagrams"), quint64(0));
+        }
         QCOMPARE(count(widget.data(), "labSentBytes"), quint64(0));
         QCOMPARE(peer.writeDatagram(QByteArray("x"), QHostAddress::LocalHost, socket->localPort()), qint64(1));
         QTRY_COMPARE(count(widget.data(), "labReceivedBytes"), quint64(1));
+    }
+
+    void serverKeepsRecentReceiveLog()
+    {
+        QTemporaryDir settings;
+        App::ConfigFile = settings.filePath("test.ini");
+        App::UdpListenIP = "127.0.0.1";
+        App::UdpListenPort = 0;
+        frmUdpServer server;
+        server.findChild<QPushButton *>("btnListen")->click();
+        QUdpSocket *listener = server.findChild<QUdpSocket *>();
+        QVERIFY(listener->localPort() != 0);
+        QUdpSocket peer;
+        for (int i = 0; i < 120; ++i) {
+            const QByteArray payload = "packet-" + QByteArray::number(i);
+            QCOMPARE(peer.writeDatagram(payload, QHostAddress::LocalHost, listener->localPort()),
+                     qint64(payload.size()));
+        }
+
+        QTRY_COMPARE(count(&server, "labReceivedDatagrams"), quint64(120));
+        QTextEdit *log = server.findChild<QTextEdit *>("txtMain");
+        QTRY_VERIFY(log->toPlainText().endsWith("packet-119"));
+        QCOMPARE(log->document()->blockCount(), 100);
+        QVERIFY(log->toPlainText().section('\n', 0, 0).endsWith("packet-20"));
     }
 
     void hexValidation_data()

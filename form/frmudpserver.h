@@ -21,11 +21,15 @@ private:
 
     QUdpSocket *udpSocket;
     QTimer *timer;
+    QTimer *receiveLogTimer;
     quint64 receivedBytes;
+    quint64 receivedDatagrams;
     quint64 sentBytes;
     QHostAddress multicastGroup;
     QNetworkInterface multicastInterface;
+    QStringList pendingReceiveLog;
 
+    void flushReceiveLog();
     void updateByteCounts();
 
 private slots:

@@ -237,6 +237,13 @@
       </widget>
      </item>
      <item>
+      <widget class="QLabel" name="labReceivedDatagrams">
+       <property name="text">
+        <string>接收报文：0 条</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QLabel" name="labSentBytes">
        <property name="text">
         <string>发送：0 字节</string>

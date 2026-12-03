@@ -1,6 +1,14 @@
 ﻿#include "frmudpserver.h"
 #include "ui_frmudpserver.h"
 #include "quiwidget.h"
+#include <QTextCursor>
+#include <QTextDocument>
+
+namespace {
+constexpr int receiveBufferBytes = 2 * 1024 * 1024;
+constexpr int datagramBufferBytes = 64 * 1024;
+constexpr int logLineLimit = 100;
+}
 
 frmUdpServer::frmUdpServer(QWidget *parent) : QWidget(parent), ui(new Ui::frmUdpServer)
 {
@@ -18,10 +26,17 @@ frmUdpServer::~frmUdpServer()
 void frmUdpServer::initForm()
 {
     receivedBytes = 0;
+    receivedDatagrams = 0;
     sentBytes = 0;
     updateByteCounts();
 
     ui->labSendHint->hide();
+    ui->txtMain->document()->setMaximumBlockCount(logLineLimit);
+
+    receiveLogTimer = new QTimer(this);
+    receiveLogTimer->setSingleShot(true);
+    receiveLogTimer->setInterval(100);
+    connect(receiveLogTimer, &QTimer::timeout, this, &frmUdpServer::flushReceiveLog);
 
     udpSocket = new QUdpSocket(this);
     connect(udpSocket, SIGNAL(readyRead()), this, SLOT(readData()));
@@ -129,18 +144,11 @@ void frmUdpServer::changeTimer()
 
 void frmUdpServer::append(int type, const QString &data, bool clear)
 {
-    static int currentCount = 0;
-    static int maxCount = 100;
-
     if (clear) {
+        receiveLogTimer->stop();
+        pendingReceiveLog.clear();
         ui->txtMain->clear();
-        currentCount = 0;
         return;
-    }
-
-    if (currentCount >= maxCount) {
-        ui->txtMain->clear();
-        currentCount = 0;
     }
 
     if (ui->ckShow->isChecked()) {
@@ -152,38 +160,78 @@ void frmUdpServer::append(int type, const QString &data, bool clear)
     strData = strData.replace("\r", "");
     strData = strData.replace("\n", "");
 
-    //不同类型不同颜色显示
-    QString strType;
     if (type == 0) {
-        strType = "发送";
+        flushReceiveLog();
         ui->txtMain->setTextColor(QColor("darkgreen"));
-    } else {
-        strType = "接收";
-        ui->txtMain->setTextColor(QColor("red"));
+        ui->txtMain->append(tr("时间[%1] 发送: %2").arg(TIMEMS, strData));
+        return;
     }
 
-    strData = QString("时间[%1] %2: %3").arg(TIMEMS).arg(strType).arg(strData);
-    ui->txtMain->append(strData);
-    currentCount++;
+    if (pendingReceiveLog.size() == logLineLimit) {
+        pendingReceiveLog.removeFirst();
+    }
+    pendingReceiveLog.append(tr("时间[%1] 接收: %2").arg(TIMEMS, strData));
+    if (!receiveLogTimer->isActive()) {
+        receiveLogTimer->start();
+    }
+}
+
+void frmUdpServer::flushReceiveLog()
+{
+    if (pendingReceiveLog.isEmpty()) {
+        return;
+    }
+    receiveLogTimer->stop();
+    if (!ui->ckShow->isChecked()) {
+        QTextCursor cursor(ui->txtMain->document());
+        QTextCharFormat format;
+        format.setForeground(Qt::red);
+        cursor.movePosition(QTextCursor::End);
+        cursor.beginEditBlock();
+        if (!ui->txtMain->document()->isEmpty()) {
+            cursor.insertBlock();
+        }
+        cursor.insertText(pendingReceiveLog.join(QLatin1Char('\n')), format);
+        cursor.endEditBlock();
+        ui->txtMain->moveCursor(QTextCursor::End);
+    }
+    pendingReceiveLog.clear();
 }
 
 void frmUdpServer::readData()
 {
     QHostAddress host;
     quint16 port;
-    QByteArray data;
-    QString buffer;
+    char packet[datagramBufferBytes];
+    QHostAddress lastHost;
+    quint16 lastPort = 0;
+    QString ip;
+    const bool showPackets = !ui->ckShow->isChecked();
+    const bool simulate = App::DebugUdpServer;
+    const quint64 previousCount = receivedDatagrams;
 
     while (udpSocket->hasPendingDatagrams()) {
-        data.resize(udpSocket->pendingDatagramSize());
-        const qint64 bytesRead = udpSocket->readDatagram(data.data(), data.size(), &host, &port);
+        const qint64 bytesRead = udpSocket->readDatagram(packet, sizeof(packet), &host, &port);
         if (bytesRead < 0) {
             break;
         }
-        data.resize(static_cast<int>(bytesRead));
         receivedBytes += static_cast<quint64>(bytesRead);
-        updateByteCounts();
+        ++receivedDatagrams;
 
+        if (host != lastHost || port != lastPort) {
+            lastHost = host;
+            lastPort = port;
+            ip = host.toString().remove(QStringLiteral("::ffff:"));
+            if (!ip.isEmpty()) {
+                clientConnected(ip, port);
+            }
+        }
+        if (ip.isEmpty() || (!showPackets && !simulate)) {
+            continue;
+        }
+
+        const QByteArray data = QByteArray::fromRawData(packet, static_cast<int>(bytesRead));
+        QString buffer;
         if (App::HexReceiveUdpServer) {
             buffer = QUIHelper::byteArrayToHexStr(data);
         } else if (App::AsciiUdpServer) {
@@ -192,17 +240,10 @@ void frmUdpServer::readData()
             buffer = QString(data);
         }
 
-        QString ip = host.toString();
-        ip = ip.replace("::ffff:", "");
-        if (ip.isEmpty()) {
-            continue;
+        if (showPackets) {
+            append(1, QString("[%1:%2] %3").arg(ip).arg(port).arg(buffer));
         }
-
-        QString str = QString("[%1:%2] %3").arg(ip).arg(port).arg(buffer);
-        append(1, str);
-        clientConnected(ip, port);
-
-        if (App::DebugUdpServer) {
+        if (simulate) {
             int count = App::Keys.count();
             for (int i = 0; i < count; i++) {
                 if (App::Keys.at(i) == buffer) {
@@ -211,6 +252,9 @@ void frmUdpServer::readData()
                 }
             }
         }
+    }
+    if (receivedDatagrams != previousCount) {
+        updateByteCounts();
     }
 }
 
@@ -288,6 +332,10 @@ void frmUdpServer::on_btnListen_clicked()
                 ? udpSocket->bind(QHostAddress::AnyIPv4, App::UdpListenPort,
                                   QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint)
                 : udpSocket->bind(QHostAddress(App::UdpListenIP), App::UdpListenPort);
+        if (ok) {
+            // Give the kernel room to queue a burst while the GUI thread is busy.
+            udpSocket->setSocketOption(QAbstractSocket::ReceiveBufferSizeSocketOption, receiveBufferBytes);
+        }
         if (ok && multicast) {
             ok = udpSocket->joinMulticastGroup(group, iface);
             if (ok) {
@@ -326,18 +374,21 @@ void frmUdpServer::on_btnListen_clicked()
 void frmUdpServer::updateByteCounts()
 {
     ui->labReceivedBytes->setText(tr("接收：%1 字节").arg(receivedBytes));
+    ui->labReceivedDatagrams->setText(tr("接收报文：%1 条").arg(receivedDatagrams));
     ui->labSentBytes->setText(tr("发送：%1 字节").arg(sentBytes));
 }
 
 void frmUdpServer::on_btnResetCounts_clicked()
 {
     receivedBytes = 0;
+    receivedDatagrams = 0;
     sentBytes = 0;
     updateByteCounts();
 }
 
 void frmUdpServer::on_btnSave_clicked()
 {
+    flushReceiveLog();
     QString data = ui->txtMain->toPlainText();
     if (data.length() <= 0) {
         return;
