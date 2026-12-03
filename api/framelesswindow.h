@@ -19,6 +19,10 @@ protected:
     // 创建紫色标题栏及窗口按钮；派生类构建界面时调用一次，再加入自己的布局。
     QFrame *createTitleBar();
 
+#ifdef Q_OS_LINUX
+    bool eventFilter(QObject *watched, QEvent *event) override;
+#endif
+
     // 处理 Windows 原生消息：确定拖动/缩放区域，并限制最大化范围为显示器工作区。
     // 返回 true 表示消息已处理，result 保存交给系统的处理结果。
     bool nativeEvent(const QByteArray &eventType, void *message, long *result) override;
@@ -34,6 +38,10 @@ private:
     void updateWindowControls();
     QFrame *m_titleBar = nullptr;           // 标题栏区域，用于原生鼠标命中判断。
     QPushButton *m_maximizeButton = nullptr; // 同一个按钮承担最大化和还原操作。
+#ifdef Q_OS_LINUX
+    bool m_draggingWindow = false;
+    QPoint m_dragOffset;
+#endif
 };
 
 #endif

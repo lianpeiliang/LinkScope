@@ -7,6 +7,10 @@
 #include <QPushButton>
 #include <QPainter>
 #include <QShowEvent>
+#ifdef Q_OS_LINUX
+#include <QMouseEvent>
+#include <QWindow>
+#endif
 #ifdef Q_OS_WIN
 #include <windows.h>
 #include <windowsx.h>
@@ -55,6 +59,11 @@ private:
 
 FramelessWindow::FramelessWindow(QWidget *parent) : QWidget(parent)
 {
+#if defined(Q_OS_LINUX) && QT_VERSION < QT_VERSION_CHECK(5, 15, 0)
+    // 旧版 Qt 的 Wayland 后端需要系统标题栏来发起窗口移动。
+    if (QApplication::platformName().startsWith(QStringLiteral("wayland")))
+        return;
+#endif
     setWindowFlags(windowFlags() | Qt::FramelessWindowHint);
 }
 
@@ -83,6 +92,15 @@ QFrame *FramelessWindow::createTitleBar()
     auto *badge = new QLabel(QStringLiteral("TCP / UDP / SERIAL"), brand);
     badge->setObjectName(QStringLiteral("brandBadge"));
     brandRow->addWidget(badge);
+#ifdef Q_OS_LINUX
+    if (!windowFlags().testFlag(Qt::FramelessWindowHint))
+        return brand;
+
+    // 品牌文字和图标与标题栏空白区域使用同一套拖动处理。
+    for (QLabel *label : {logo, brandTitle, separator, brandSubtitle, badge})
+        label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    brand->installEventFilter(this);
+#endif
     brandRow->addSpacing(12);
     auto *minimize = new WindowControlButton(WindowControlButton::Minimize, brand);
     minimize->setObjectName(QStringLiteral("minimizeWindowButton"));
@@ -106,6 +124,54 @@ QFrame *FramelessWindow::createTitleBar()
     updateWindowControls();
     return brand;
 }
+
+#ifdef Q_OS_LINUX
+bool FramelessWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_titleBar) {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress: {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() != Qt::LeftButton || isFullScreen())
+                break;
+
+            m_draggingWindow = false;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
+            // Wayland 需要在按下时把拖动交给合成器。
+            if (windowHandle() && windowHandle()->startSystemMove())
+                return true;
+#endif
+            // X11 也可以直接移动窗口，兼容旧版 Qt 或缺少系统移动支持的窗口管理器。
+            if (!isMaximized() && QApplication::platformName() == QStringLiteral("xcb")) {
+                m_dragOffset = mouse->globalPos() - pos();
+                m_draggingWindow = true;
+                return true;
+            }
+            break;
+        }
+        case QEvent::MouseMove: {
+            auto *mouse = static_cast<QMouseEvent *>(event);
+            if (m_draggingWindow && mouse->buttons().testFlag(Qt::LeftButton)) {
+                move(mouse->globalPos() - m_dragOffset);
+                return true;
+            }
+            m_draggingWindow = false;
+            break;
+        }
+        case QEvent::MouseButtonRelease:
+            if (static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+                m_draggingWindow = false;
+            break;
+        case QEvent::UngrabMouse:
+            m_draggingWindow = false;
+            break;
+        default:
+            break;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+#endif
 
 void FramelessWindow::updateWindowControls()
 {
