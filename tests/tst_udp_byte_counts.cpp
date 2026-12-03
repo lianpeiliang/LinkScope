@@ -30,6 +30,8 @@ private slots:
         App::AsciiUdpClient = App::AsciiUdpServer = false;
         App::DebugUdpClient = App::DebugUdpServer = false;
         App::AutoSendUdpClient = App::AutoSendUdpServer = false;
+        App::IntervalUdpClient = 1000;
+        App::BatchCountUdpClient = 1;
         App::SelectAllUdpServer = false;
     }
 
@@ -119,6 +121,62 @@ private slots:
         QCOMPARE(local->currentIndex(), 0);
         QCOMPARE(port->value(), 0);
         QVERIFY(data->currentText().isEmpty());
+    }
+
+    void clientTimedBatch_data()
+    {
+        QTest::addColumn<int>("batchSize");
+        QTest::newRow("default") << 1;
+        QTest::newRow("ten") << 10;
+        QTest::newRow("twenty") << 20;
+    }
+
+    void clientTimedBatch()
+    {
+        QFETCH(int, batchSize);
+        QTemporaryDir settings;
+        App::ConfigFile = settings.filePath("test.ini");
+        App::Intervals.prepend("1");
+        App::IntervalUdpClient = 1;
+        QUdpSocket peer;
+        QVERIFY(peer.bind(QHostAddress(QHostAddress::LocalHost), 0));
+
+        frmUdpClient client;
+        QComboBox *local = client.findChild<QComboBox *>("cboxLocalIP");
+        local->setCurrentIndex(local->findData("127.0.0.1"));
+        client.findChild<QLineEdit *>("txtServerIP")->setText("127.0.0.1");
+        client.findChild<QLineEdit *>("txtServerPort")->setText(QString::number(peer.localPort()));
+        client.findChild<QComboBox *>("cboxData")->setEditText("01 02 FF");
+        client.findChild<QCheckBox *>("ckHexSend")->setChecked(true);
+        client.findChild<QCheckBox *>("ckShow")->setChecked(true);
+        QSpinBox *batch = client.findChild<QSpinBox *>("spinBatchCount");
+        QCOMPARE(batch->value(), 1);
+        batch->setValue(batchSize);
+
+        QTimer *sendTimer = client.findChild<QTimer *>("sendTimer");
+        QCOMPARE(sendTimer->interval(), 1);
+        sendTimer->setSingleShot(true);
+        QSignalSpy triggered(sendTimer, &QTimer::timeout);
+        QCheckBox *autoSend = client.findChild<QCheckBox *>("ckAutoSend");
+        autoSend->setChecked(true);
+        QTRY_COMPARE(triggered.size(), 1);
+        autoSend->setChecked(false);
+
+        const QByteArray payload = QByteArray::fromHex("0102ff");
+        for (int i = 0; i < batchSize; ++i) {
+            QTRY_VERIFY(peer.hasPendingDatagrams());
+            QCOMPARE(peer.receiveDatagram().data(), payload);
+        }
+        QVERIFY(!peer.hasPendingDatagrams());
+        QCOMPARE(count(&client, "labSentBytes"), quint64(batchSize * payload.size()));
+
+        client.findChild<QPushButton *>("btnSend")->click();
+        QTRY_VERIFY(peer.hasPendingDatagrams());
+        QCOMPARE(peer.receiveDatagram().data(), payload);
+        QVERIFY(!peer.hasPendingDatagrams());
+        QCOMPARE(count(&client, "labSentBytes"), quint64((batchSize + 1) * payload.size()));
+        QSettings saved(App::ConfigFile, QSettings::IniFormat);
+        QCOMPARE(saved.value("UdpClientConfig/BatchCountUdpClient").toInt(), batchSize);
     }
 
     void counters_data()

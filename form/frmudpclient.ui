@@ -88,6 +88,39 @@
        <widget class="QComboBox" name="cboxInterval"/>
       </item>
       <item>
+       <layout class="QHBoxLayout" name="batchCountLayout">
+        <item>
+         <widget class="QLabel" name="labBatchCount">
+          <property name="text">
+           <string>每次发送条数</string>
+          </property>
+          <property name="buddy">
+           <cstring>spinBatchCount</cstring>
+          </property>
+          <property name="wordWrap">
+           <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QSpinBox" name="spinBatchCount">
+          <property name="minimum">
+           <number>1</number>
+          </property>
+          <property name="maximum">
+           <number>100</number>
+          </property>
+          <property name="keyboardTracking">
+           <bool>false</bool>
+          </property>
+          <property name="toolTip">
+           <string>每次定时触发时连续发送的 UDP 报文条数。</string>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
        <widget class="QLabel" name="labLocalIP">
         <property name="text">
          <string>本地 IP</string>
@@ -274,6 +307,16 @@
     </layout>
    </item>
    <item row="3" column="0" colspan="2">
+    <widget class="QLabel" name="labTimedStats">
+     <property name="toolTip">
+      <string>成功条数按本机 UDP 发送结果统计。平均速率从开启定时发送或清零统计后开始计算。</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+   <item row="4" column="0" colspan="2">
     <widget class="QLabel" name="labSendHint">
      <property name="text">
       <string/>
@@ -286,7 +329,7 @@
      </property>
     </widget>
    </item>
-   <item row="4" column="0" colspan="2">
+   <item row="5" column="0" colspan="2">
     <widget class="QLabel" name="labLocalEndpoint">
      <property name="text">
       <string>本地地址：待发送</string>

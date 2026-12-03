@@ -40,6 +40,7 @@ public:
     static bool DebugUdpClient;         //启用数据调试
     static bool AutoSendUdpClient;      //自动发送数据
     static int IntervalUdpClient;       //发送数据间隔
+    static int BatchCountUdpClient;     //每次定时发送的报文条数
     static QString UdpServerIP;         //服务器IP
     static int UdpServerPort;           //服务器端口
 

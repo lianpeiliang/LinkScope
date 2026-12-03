@@ -32,6 +32,7 @@ bool App::AsciiUdpClient = false;
 bool App::DebugUdpClient = false;
 bool App::AutoSendUdpClient = false;
 int App::IntervalUdpClient = 1000;
+int App::BatchCountUdpClient = 1;
 QString App::UdpServerIP = "127.0.0.1";
 int App::UdpServerPort = 6000;
 
@@ -87,6 +88,7 @@ void App::readConfig()
     App::DebugUdpClient = set.value("DebugUdpClient").toBool();
     App::AutoSendUdpClient = set.value("AutoSendUdpClient").toBool();
     App::IntervalUdpClient = set.value("IntervalUdpClient").toInt();
+    App::BatchCountUdpClient = set.value("BatchCountUdpClient", 1).toInt();
     App::UdpServerIP = set.value("UdpServerIP").toString();
     App::UdpServerPort = set.value("UdpServerPort").toInt();
     set.endGroup();
@@ -139,6 +141,7 @@ void App::writeConfig()
     set.setValue("DebugUdpClient", App::DebugUdpClient);
     set.setValue("AutoSendUdpClient", App::AutoSendUdpClient);
     set.setValue("IntervalUdpClient", App::IntervalUdpClient);
+    set.setValue("BatchCountUdpClient", App::BatchCountUdpClient);
     set.setValue("UdpServerIP", App::UdpServerIP);
     set.setValue("UdpServerPort", App::UdpServerPort);
     set.endGroup();

@@ -1,6 +1,7 @@
 ﻿#ifndef FRMUDPCLIENT_H
 #define FRMUDPCLIENT_H
 
+#include <QElapsedTimer>
 #include <QWidget>
 #include <QtNetwork>
 
@@ -24,10 +25,17 @@ private:
 
     QUdpSocket *udpSocket;
     QTimer *timer;
+    QTimer *statsTimer;
     quint64 receivedBytes;
     quint64 sentBytes;
+    quint64 timedSentCount = 0;
+    quint64 timedFailedCount = 0;
+    QElapsedTimer timedStatsClock;
 
     void updateByteCounts();
+    void updateTimedStats();
+    void sendTimedBatch();
+    int sendBatch(const QString &ip, int port, const QString &data, int count);
     bool prepareLocalAddress(const QHostAddress &destination, int port);
 
 private slots:

@@ -7,6 +7,7 @@
 #include <QSaveFile>
 #include <QSignalBlocker>
 #include <QMessageBox>
+#include <QTimer>
 
 frmUdpClient::frmUdpClient(QWidget *parent) : QWidget(parent), ui(new Ui::frmUdpClient)
 {
@@ -26,6 +27,7 @@ void frmUdpClient::initForm()
     sentBytes = 0;
     updateByteCounts();
     ui->labSendHint->hide();
+    ui->labTimedStats->hide();
 
     udpSocket = new QUdpSocket(this);
     connect(udpSocket, SIGNAL(readyRead()), this, SLOT(readData()));
@@ -60,7 +62,13 @@ void frmUdpClient::initForm()
     ui->cboxLocalIP->blockSignals(false);
 
     timer = new QTimer(this);
-    connect(timer, SIGNAL(timeout()), this, SLOT(on_btnSend_clicked()));
+    timer->setObjectName(QStringLiteral("sendTimer"));
+    timer->setTimerType(Qt::PreciseTimer);
+    connect(timer, &QTimer::timeout, this, &frmUdpClient::sendTimedBatch);
+
+    statsTimer = new QTimer(this);
+    statsTimer->setInterval(1000);
+    connect(statsTimer, &QTimer::timeout, this, &frmUdpClient::updateTimedStats);
 
     ui->cboxInterval->addItems(App::Intervals);
     ui->cboxData->addItems(App::Datas);
@@ -86,6 +94,9 @@ void frmUdpClient::initConfig()
     ui->cboxInterval->setCurrentIndex(ui->cboxInterval->findText(QString::number(App::IntervalUdpClient)));
     connect(ui->cboxInterval, SIGNAL(currentIndexChanged(int)), this, SLOT(saveConfig()));
 
+    ui->spinBatchCount->setValue(App::BatchCountUdpClient);
+    connect(ui->spinBatchCount, SIGNAL(valueChanged(int)), this, SLOT(saveConfig()));
+
     ui->txtServerIP->setText(App::UdpServerIP);
     connect(ui->txtServerIP, SIGNAL(textChanged(QString)), this, SLOT(saveConfig()));
 
@@ -103,6 +114,7 @@ void frmUdpClient::saveConfig()
     App::DebugUdpClient = ui->ckDebug->isChecked();
     App::AutoSendUdpClient = ui->ckAutoSend->isChecked();
     App::IntervalUdpClient = ui->cboxInterval->currentText().toInt();
+    App::BatchCountUdpClient = ui->spinBatchCount->value();
     App::UdpServerIP = ui->txtServerIP->text().trimmed();
     App::UdpServerPort = ui->txtServerPort->text().trimmed().toInt();
     App::writeConfig();
@@ -112,16 +124,50 @@ void frmUdpClient::saveConfig()
 
 void frmUdpClient::changeTimer()
 {
-    timer->setInterval(App::IntervalUdpClient);
+    const int interval = App::IntervalUdpClient > 0 ? App::IntervalUdpClient : 1000;
+    if (timer->interval() != interval) {
+        timer->setInterval(interval);
+    }
     if (App::AutoSendUdpClient) {
         if (!timer->isActive()) {
             timer->start();
         }
-    } else {
-        if (timer->isActive()) {
-            timer->stop();
+        if (!statsTimer->isActive()) {
+            timedSentCount = 0;
+            timedFailedCount = 0;
+            timedStatsClock.start();
+            statsTimer->start();
         }
+        updateTimedStats();
+    } else if (statsTimer->isActive()) {
+        timer->stop();
+        statsTimer->stop();
+        updateTimedStats();
     }
+}
+
+void frmUdpClient::updateTimedStats()
+{
+    const double targetRate = ui->spinBatchCount->value() * 1000.0 / timer->interval();
+    const qint64 elapsed = qMax(qint64(1), timedStatsClock.elapsed());
+    const double actualRate = timedSentCount * 1000.0 / elapsed;
+    ui->labTimedStats->setText(tr("定时发送  目标 %1 条/秒  ·  本机平均 %2 条/秒  ·  成功 %3 条  ·  未发送 %4 条")
+                              .arg(targetRate, 0, 'f', 1).arg(actualRate, 0, 'f', 1)
+                              .arg(timedSentCount).arg(timedFailedCount));
+    ui->labTimedStats->show();
+}
+
+void frmUdpClient::sendTimedBatch()
+{
+    const QString data = ui->cboxData->currentText();
+    if (data.isEmpty()) {
+        return;
+    }
+
+    const int count = ui->spinBatchCount->value();
+    const int sent = sendBatch(App::UdpServerIP, App::UdpServerPort, data, count);
+    timedSentCount += sent;
+    timedFailedCount += count - sent;
 }
 
 void frmUdpClient::append(int type, const QString &data, bool clear)
@@ -212,13 +258,18 @@ void frmUdpClient::readData()
 
 void frmUdpClient::sendData(const QString &ip, int port, const QString &data)
 {
+    sendBatch(ip, port, data, 1);
+}
+
+int frmUdpClient::sendBatch(const QString &ip, int port, const QString &data, int count)
+{
     QByteArray buffer;
     if (App::HexSendUdpClient) {
         QString error;
         if (!QUIHelper::parseHexData(data, buffer, error)) {
             ui->labSendHint->setText(error);
             ui->labSendHint->show();
-            return;
+            return 0;
         }
     } else if (App::AsciiUdpClient) {
         buffer = QUIHelper::asciiStrToByteArray(data);
@@ -228,14 +279,13 @@ void frmUdpClient::sendData(const QString &ip, int port, const QString &data)
 
     const QHostAddress destination(ip);
     if (!prepareLocalAddress(destination, port)) {
-        return;
+        return 0;
     }
-    ui->labSendHint->hide();
     if (destination.isMulticast()) {
         if (destination.protocol() != QAbstractSocket::IPv4Protocol) {
             ui->labSendHint->setText(tr("当前组播发送仅支持 IPv4 地址。"));
             ui->labSendHint->show();
-            return;
+            return 0;
         }
         QNetworkInterface iface;
         foreach (const QNetworkInterface &candidate, QNetworkInterface::allInterfaces()) {
@@ -248,27 +298,47 @@ void frmUdpClient::sendData(const QString &ip, int port, const QString &data)
         if (!iface.isValid()) {
             ui->labSendHint->setText(tr("无法确定组播出口网卡，请选择本地 IP。"));
             ui->labSendHint->show();
-            return;
+            return 0;
         }
         udpSocket->setMulticastInterface(iface);
         udpSocket->setSocketOption(QAbstractSocket::MulticastTtlOption, 1);
         udpSocket->setSocketOption(QAbstractSocket::MulticastLoopbackOption, 1);
     }
-    const qint64 bytesWritten = udpSocket->writeDatagram(buffer, destination, port);
-    if (bytesWritten < 0) {
-        ui->labSendHint->setText(tr("发送失败：%1").arg(udpSocket->errorString()));
+    int sentCount = 0;
+    quint64 batchBytes = 0;
+    QString firstError;
+    for (int i = 0; i < count; ++i) {
+        const qint64 bytesWritten = udpSocket->writeDatagram(buffer, destination, port);
+        if (bytesWritten < 0) {
+            if (firstError.isEmpty()) {
+                firstError = udpSocket->errorString();
+            }
+            continue;
+        }
+        ++sentCount;
+        batchBytes += static_cast<quint64>(bytesWritten);
+    }
+    if (sentCount != count) {
+        ui->labSendHint->setText(tr("发送失败：%1").arg(firstError));
         ui->labSendHint->show();
-        return;
+    } else {
+        ui->labSendHint->hide();
+    }
+    if (sentCount == 0) {
+        return 0;
     }
     ui->labLocalEndpoint->setText(tr("本地地址：[%1]:%2")
                                  .arg(udpSocket->localAddress().toString()).arg(udpSocket->localPort()));
-    sentBytes += static_cast<quint64>(bytesWritten);
+    sentBytes += batchBytes;
     updateByteCounts();
 
-    const QString sentData = App::HexSendUdpClient
-            ? QUIHelper::byteArrayToHexStr(buffer) : data;
-    QString str = QString("[%1:%2] %3").arg(ip).arg(port).arg(sentData);
-    append(0, str);
+    if (!ui->ckShow->isChecked()) {
+        const QString sentData = App::HexSendUdpClient
+                ? QUIHelper::byteArrayToHexStr(buffer) : data;
+        const QString batch = count > 1 ? tr("本批成功 %1/%2 条  ").arg(sentCount).arg(count) : QString();
+        append(0, QString("[%1:%2] %3%4").arg(ip).arg(port).arg(batch, sentData));
+    }
+    return sentCount;
 }
 
 void frmUdpClient::on_cboxLocalIP_currentIndexChanged(int index)
@@ -342,6 +412,14 @@ void frmUdpClient::on_btnResetCounts_clicked()
     receivedBytes = 0;
     sentBytes = 0;
     updateByteCounts();
+    timedSentCount = 0;
+    timedFailedCount = 0;
+    if (statsTimer->isActive()) {
+        timedStatsClock.restart();
+        updateTimedStats();
+    } else {
+        ui->labTimedStats->hide();
+    }
 }
 
 bool frmUdpClient::saveConfiguration(const QString &fileName, QString &error) const
