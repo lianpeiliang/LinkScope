@@ -88,37 +88,30 @@
        <widget class="QComboBox" name="cboxInterval"/>
       </item>
       <item>
-       <layout class="QHBoxLayout" name="batchCountLayout">
-        <item>
-         <widget class="QLabel" name="labBatchCount">
-          <property name="text">
-           <string>每次发送条数</string>
-          </property>
-          <property name="buddy">
-           <cstring>spinBatchCount</cstring>
-          </property>
-          <property name="wordWrap">
-           <bool>true</bool>
-          </property>
-         </widget>
-        </item>
-        <item>
-         <widget class="QSpinBox" name="spinBatchCount">
-          <property name="minimum">
-           <number>1</number>
-          </property>
-          <property name="maximum">
-           <number>100</number>
-          </property>
-          <property name="keyboardTracking">
-           <bool>false</bool>
-          </property>
-          <property name="toolTip">
-           <string>每次定时触发时连续发送的 UDP 报文条数。</string>
-          </property>
-         </widget>
-        </item>
-       </layout>
+       <widget class="QLabel" name="labBatchCount">
+        <property name="text">
+         <string>每次发送（条）</string>
+        </property>
+        <property name="buddy">
+         <cstring>spinBatchCount</cstring>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSpinBox" name="spinBatchCount">
+        <property name="minimum">
+         <number>1</number>
+        </property>
+        <property name="maximum">
+         <number>100</number>
+        </property>
+        <property name="keyboardTracking">
+         <bool>false</bool>
+        </property>
+        <property name="toolTip">
+         <string>每次定时触发时连续发送的 UDP 报文条数。</string>
+        </property>
+       </widget>
       </item>
       <item>
        <widget class="QLabel" name="labLocalIP">
